@@ -26,7 +26,7 @@ An ML-based symptom checker that suggests possible conditions from reported symp
 5. `python predict.py itching skin_rash nodal_skin_eruptions`
 
 ## Roadmap
-- [ ] Free-text symptom input (English/Hindi)
+- [x] Free-text symptom input with negation handling (English)
 - [ ] Adaptive follow-up questions
 - [ ] SHAP explanations and probability calibration
 - [ ] Web app (FastAPI + Streamlit) with live demo
