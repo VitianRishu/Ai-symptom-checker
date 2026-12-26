@@ -1,6 +1,7 @@
 """
 Prediction with safety triage. Usage:
     python predict.py itching skin_rash nodal_skin_eruptions
+    python predict.py --text "I have a headache and my skin is itchy, but no fever"
 """
 import sys
 import joblib
@@ -46,4 +47,18 @@ def check(symptoms, bundle_path="models/model.joblib", k=3):
 
 if __name__ == "__main__":
     import json
-    print(json.dumps(check(sys.argv[1:]), indent=2))
+    if len(sys.argv) > 2 and sys.argv[1] == "--text":
+        from extractor import SymptomExtractor
+        vocab = joblib.load("models/model.joblib")["vocab"]
+        found = SymptomExtractor(vocab).extract(" ".join(sys.argv[2:]))
+        print("I understood these symptoms:", found["symptoms"] or "none")
+        if found["negated"]:
+            print("You said you do NOT have:", found["negated"])
+        if not found["symptoms"]:
+            print("Sorry, I could not recognise any symptoms. Please rephrase.")
+            sys.exit(0)
+        result = check(found["symptoms"])
+        result["understood_symptoms"] = found["symptoms"]
+        print(json.dumps(result, indent=2))
+    else:
+        print(json.dumps(check(sys.argv[1:]), indent=2))
