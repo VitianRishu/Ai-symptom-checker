@@ -1,0 +1,20 @@
+{
+  "temperature": 1.0,
+  "fitted_temperature": 0.4133,
+  "alpha": 0.5,
+  "metrics": {
+    "Log loss (lower=better)": {
+      "raw": 0.4117,
+      "fitted": 0.2649
+    },
+    "Brier score": {
+      "raw": 0.1755,
+      "fitted": 0.1412
+    },
+    "ECE (lower=better)": {
+      "raw": 0.0889,
+      "fitted": 0.0641
+    }
+  },
+  "top1_accuracy": 0.8566
+}

@@ -24,6 +24,7 @@ Strategies for choosing the next question:
 """
 import json
 import argparse
+from pathlib import Path
 import numpy as np
 from sklearn.model_selection import train_test_split
 
@@ -130,8 +131,9 @@ class AdaptiveChecker:
             lp += self.LT[:, i] if v else self.LN[:, i]
         return lp
 
-    def posterior(self, obs):
-        return softmax_cols(self.log_post(obs)[:, None])[:, 0]
+    def posterior(self, obs, temperature=1.0):
+        """Posterior over diseases. temperature > 1 softens over-confident output."""
+        return softmax_cols((self.log_post(obs) / temperature)[:, None])[:, 0]
 
     def best_question(self, obs, asked):
         """Return (symptom_index, expected_information_gain)."""
@@ -148,10 +150,30 @@ class AdaptiveChecker:
         j = int(np.argmax(gain))
         return int(cand[j]), float(gain[j])
 
-    def top(self, obs, k=3):
-        p = self.posterior(obs)
+    def top(self, obs, k=3, temperature=1.0):
+        p = self.posterior(obs, temperature)
         order = np.argsort(p)[::-1][:k]
         return [(self.classes[i], float(p[i])) for i in order]
+
+    def explain(self, obs, temperature=1.0):
+        """Contrastive explanation: why the top disease rather than the runner-up.
+
+        With a uniform prior, log-odds(d1 : d2) = sum over answered symptoms of
+        log P(answer | d1) - log P(answer | d2). Every symptom contributes one exact
+        term, so the explanation is not an approximation. Terms are divided by the
+        temperature so that they add up to the calibrated odds that are displayed.
+        Returns (d1, d2, [(symptom, answer, contribution), ...]) or None.
+        """
+        if not obs or len(self.classes) < 2:
+            return None
+        order = np.argsort(self.posterior(obs, temperature))[::-1]
+        d1, d2 = order[0], order[1]
+        contribs = []
+        for i, v in obs.items():
+            a = self.LT[d1, i] if v else self.LN[d1, i]
+            b = self.LT[d2, i] if v else self.LN[d2, i]
+            contribs.append((self.vocab[i], int(v), float((a - b) / temperature)))
+        return self.classes[d1], self.classes[d2], contribs
 
 
 def pretty(s):
@@ -175,11 +197,41 @@ def next_question(chk, strategy, q, obs, asked, freq_order, rng=None):
     return int(rng.choice(pool)) if pool else None
 
 
+def load_calibration(path="calibration.json"):
+    """Read temperature and alpha written by calibrate.py (defaults if absent)."""
+    f = Path(path)
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def times(x):
+    return ">100x" if x > 100 else f"{x:.1f}x"
+
+
+def print_explanation(chk, obs, temperature):
+    ex = chk.explain(obs, temperature)
+    if ex is None:
+        return
+    d1, d2, contribs = ex
+    pro = sorted([c for c in contribs if c[2] > 0.05], key=lambda c: -c[2])[:3]
+    con = sorted([c for c in contribs if c[2] < -0.05], key=lambda c: c[2])[:3]
+    print(f"\nWhy {d1} rather than {d2}?")
+    if not pro and not con:
+        print("  The answers so far do not separate these two conditions.")
+    for sym, v, c in pro:
+        print(f"  + {pretty(sym)} ({'yes' if v else 'no'}): points toward {d1}"
+              f" ({times(np.exp(c))})")
+    for sym, v, c in con:
+        print(f"  - {pretty(sym)} ({'yes' if v else 'no'}): points toward {d2}"
+              f" ({times(np.exp(-c))})")
+
+
 # ---------------------------------------------------------------- interactive
 def run_interactive(text, strategy="info_gain", max_q=6, stop_p=0.85):
+    cal = load_calibration()
+    temp = float(cal.get("temperature", 1.0))
     records, vocab = T.load(T.DATA)
     X, y = T.to_matrix(records, vocab)
-    classes, theta = fit_theta(X, y)
+    classes, theta = fit_theta(X, y, float(cal.get("alpha", ALPHA)))
     chk = AdaptiveChecker(classes, theta, vocab)
     freq_order = list(np.argsort(-X.sum(axis=0)))
 
@@ -210,7 +262,7 @@ def run_interactive(text, strategy="info_gain", max_q=6, stop_p=0.85):
     warn_if_new_urgent()
     questions_asked = 0
     for q in range(1, max_q + 1):
-        top = chk.top(obs)
+        top = chk.top(obs, temperature=temp)
         if top[0][1] >= stop_p:
             break
         i = next_question(chk, strategy, q - 1, obs, asked, freq_order)
@@ -236,8 +288,11 @@ def run_interactive(text, strategy="info_gain", max_q=6, stop_p=0.85):
         print(f"\n*** URGENT: {', '.join(map(pretty, urgent_now()))} can be serious. "
               "Please seek medical care now. ***")
     print("\nMost likely conditions:")
-    for d, pr in chk.top(obs):
+    for d, pr in chk.top(obs, temperature=temp):
         print(f"  {d}: {pr:.1%}")
+    print_explanation(chk, obs, temp)
+    if not cal:
+        print("\n(Probabilities are not calibrated yet. Run: python calibrate.py)")
     print("\n" + DISCLAIMER)
 
 
